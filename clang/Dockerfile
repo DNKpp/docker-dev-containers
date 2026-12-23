@@ -6,37 +6,40 @@ ARG COMPILER_VERSION
 LABEL description="Clang-${COMPILER_VERSION} dev container on ${BASE_IMAGE}"
 
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update -y \
-  && apt-get remove -y gcc g++ \
-  && apt-get autoremove -y
 
+# Recommended packages are skipped, because they include the huge llvm development files. The compiler-rt (e.g. for the
+# sanitizers) and the llvm tools (e.g. llvm-symbolizer and llvm-cov) are therefore listed explicitly.
+# Clang just needs the libraries of the gcc toolchain, but not the gcc compiler itself.
 ARG COMPILER_VERSION
-RUN apt-get install -y \
-      clang-${COMPILER_VERSION} \
-      clang-tools-${COMPILER_VERSION} \
-      libc++-${COMPILER_VERSION}-dev \
-      libc++abi-${COMPILER_VERSION}-dev
-
-# --gcc-install-dir is supported since clang-16; older versions select the newest installed gcc on their own.
 ARG GCC_TOOLCHAIN_VERSION
 ARG TARGETPLATFORM
 RUN set -eu; \
-    apt-get install -y \
-        gcc-${GCC_TOOLCHAIN_VERSION} \
-        g++-${GCC_TOOLCHAIN_VERSION}; \
+    MULTILIB_PACKAGES=""; \
     if [ "$TARGETPLATFORM" = "linux/amd64" ]; then \
-        apt-get install -y \
-            gcc-${GCC_TOOLCHAIN_VERSION}-multilib \
-            g++-${GCC_TOOLCHAIN_VERSION}-multilib; \
+        MULTILIB_PACKAGES="libc6-dev-i386 lib32gcc-${GCC_TOOLCHAIN_VERSION}-dev lib32stdc++-${GCC_TOOLCHAIN_VERSION}-dev"; \
+    fi; \
+    apt-get update -y; \
+    apt-get install -y --no-install-recommends \
+        clang-${COMPILER_VERSION} \
+        clang-tools-${COMPILER_VERSION} \
+        libclang-rt-${COMPILER_VERSION}-dev \
+        llvm-${COMPILER_VERSION} \
+        libc++-${COMPILER_VERSION}-dev \
+        libc++abi-${COMPILER_VERSION}-dev \
+        libstdc++-${GCC_TOOLCHAIN_VERSION}-dev \
+        ${MULTILIB_PACKAGES}; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/*
+
+# Note: --gcc-install-dir requires at least clang-16.
+RUN set -eu; \
+    if [ "$TARGETPLATFORM" = "linux/amd64" ]; then \
         # clang -m32 doesn't search the x86_64 multiarch directory, where the asm headers are located
         [ -e /usr/include/asm ] || ln -s x86_64-linux-gnu/asm /usr/include/asm; \
     fi; \
-    TOOLCHAIN_FLAG=""; \
-    if [ "${COMPILER_VERSION}" -ge 16 ]; then \
-        GCC_INSTALL_DIR="/usr/lib/gcc/$(uname -m)-linux-gnu/${GCC_TOOLCHAIN_VERSION}"; \
-        test -d "${GCC_INSTALL_DIR}"; \
-        TOOLCHAIN_FLAG="--gcc-install-dir=${GCC_INSTALL_DIR}"; \
-    fi; \
+    GCC_INSTALL_DIR="/usr/lib/gcc/$(uname -m)-linux-gnu/${GCC_TOOLCHAIN_VERSION}"; \
+    test -d "${GCC_INSTALL_DIR}"; \
+    TOOLCHAIN_FLAG="--gcc-install-dir=${GCC_INSTALL_DIR}"; \
     printf '#!/bin/sh\nexec /usr/bin/clang-%s %s "$@"\n' "${COMPILER_VERSION}" "${TOOLCHAIN_FLAG}" > /usr/local/bin/clang; \
     printf '#!/bin/sh\nexec /usr/bin/clang++-%s %s "$@"\n' "${COMPILER_VERSION}" "${TOOLCHAIN_FLAG}" > /usr/local/bin/clang++; \
     chmod +x /usr/local/bin/clang /usr/local/bin/clang++
@@ -45,8 +48,6 @@ RUN --mount=type=bind,source=tools/install-libcxx-32bit.sh,target=/tmp/install-l
     if [ "$TARGETPLATFORM" = "linux/amd64" ]; then \
         bash /tmp/install-libcxx-32bit.sh "${COMPILER_VERSION}"; \
     fi
-
-RUN apt-get clean -y
 
 ENV CC=/usr/local/bin/clang \
     CXX=/usr/local/bin/clang++ \

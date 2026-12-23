@@ -129,10 +129,6 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          - compiler_version: "15"
-            base_image: "ubuntu:22.04"
-            gcc_toolchain_version: "12"
-
           - compiler_version: "16"
             base_image: "ubuntu:24.04"
             gcc_toolchain_version: "12"

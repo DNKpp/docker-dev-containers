@@ -23,24 +23,47 @@ RUN if [ -f /etc/os-release ] && grep -q '^VERSION_CODENAME=bullseye' /etc/os-re
             > /etc/apt/sources.list; \
     fi
 
-RUN apt-get update -y\
-    && apt-get upgrade -y \
-    && apt-get install -y \
-        gdb \
+# Recommended packages are skipped to keep the images small, thus everything we rely on has to be listed explicitly.
+# The debian images are used directly with their default gcc, while the ubuntu images are just the foundation for the
+# compiler images, which bring their own toolchain.
+RUN set -eu; \
+    . /etc/os-release; \
+    TOOLCHAIN_PACKAGES=""; \
+    if [ "${ID}" = "debian" ]; then \
+        TOOLCHAIN_PACKAGES="build-essential"; \
+    fi; \
+    apt-get update -y; \
+    apt-get upgrade -y; \
+    apt-get install -y --no-install-recommends \
+        ${TOOLCHAIN_PACKAGES} \
+        bzip2 \
+        ca-certificates \
         curl \
-        gpg \
-        rsync \
-        zip \
-        openssh-server \
-        make \
-        wget \
+        dirmngr \
+        gdb \
         git \
+        gpg \
+        gpg-agent \
+        less \
+        libc6-dbg \
+        make \
         ninja-build \
-        valgrind \
+        openssh-client \
+        openssh-server \
+        patch \
+        procps \
         python3 \
         python3-pip \
-    && update-alternatives --install /usr/bin/python python /usr/bin/python3 300 \
-    && apt-get clean
+        rsync \
+        tzdata \
+        unzip \
+        valgrind \
+        wget \
+        xz-utils \
+        zip; \
+    update-alternatives --install /usr/bin/python python /usr/bin/python3 300; \
+    apt-get clean; \
+    rm -rf /var/lib/apt/lists/*
 
 # circumvent the insufficient permissions during install in ci scripts
 RUN mkdir -p /tmp/pip/.cache \
@@ -52,6 +75,5 @@ ENV PIP_CACHE_DIR=/tmp/pip/.cache \
 
 # we need a fixed CMake version
 COPY tools/install-cmake.sh ./
-RUN chmod +x ./install-cmake.sh \
-  && ./install-cmake.sh \
-  && rm install-cmake.sh \
+RUN bash ./install-cmake.sh \
+  && rm install-cmake.sh

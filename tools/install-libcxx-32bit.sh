@@ -54,4 +54,5 @@ ldconfig
 
 # Don't leave the foreign architecture enabled for the users of the image.
 dpkg --remove-architecture i386
-rm -f /var/lib/apt/lists/*binary-i386*
+apt-get clean
+rm -rf /var/lib/apt/lists/*

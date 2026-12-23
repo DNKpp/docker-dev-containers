@@ -65,6 +65,14 @@ check() {
     fi
 }
 
+# Just checks whether the runtimes are available, but doesn't run the program: the ASan of older compilers randomly
+# crashes on hosts with a high ASLR entropy.
+# usage: check_sanitizers [flags...]
+check_sanitizers() {
+    echo "smoke-test: ${CXX} $* -fsanitize=address,undefined test.cpp (link only)"
+    "${CXX}" "$@" -fsanitize=address,undefined "${WORK_DIR}/test.cpp" -o "${WORK_DIR}/test"
+}
+
 IS_CLANG=false
 VERSION_MACRO=__GNUC__
 if "${CXX}" --version | grep -q clang; then
@@ -93,6 +101,12 @@ if [ "$(uname -m)" = "x86_64" ]; then
     check "32-bit" "${CXX}" test.cpp -m32
     if [ "${IS_CLANG}" = true ]; then
         check "32-bit" "${CXX}" test.cpp -m32 -stdlib=libc++
+    fi
+
+    check_sanitizers
+    # Ubuntu's clang-17 packages lack the 32-bit sanitizer runtime.
+    if [ "${IS_CLANG}" = false ] || [ "${EXPECTED_VERSION}" != 17 ]; then
+        check_sanitizers -m32
     fi
 fi
 

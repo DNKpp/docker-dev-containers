@@ -18,3 +18,5 @@ bash "${DOWNLOAD_FILE}" --skip-license --prefix=/usr/local --exclude-subdir
 
 # Cleanup
 rm "${DOWNLOAD_FILE}"
+# neither the documentation nor the gui is of any use inside a container
+rm -rf /usr/local/doc/cmake* /usr/local/man /usr/local/bin/cmake-gui
