@@ -38,6 +38,6 @@ ENV CC=/usr/bin/gcc \
 FROM image AS smoke-test
 ARG COMPILER_VERSION
 COPY tools/smoke-test.sh /tmp/
-RUN /tmp/smoke-test.sh "${COMPILER_VERSION}"
+RUN bash /tmp/smoke-test.sh "${COMPILER_VERSION}"
 
 FROM image
