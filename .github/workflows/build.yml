@@ -4,8 +4,20 @@ on:
   push:
   workflow_dispatch:
 
+# Never let an older run overtake a newer one while publishing.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+permissions:
+  contents: read
+  packages: write
+
 env:
   PLATFORM_LIST: linux/amd64,linux/arm64
+
+# How publishing works:
+# Every job builds (and tests) its image. On main, the result is additionally pushed by digest, i.e. without
+# touching any tag. The tags are moved by the final publish job, which requires all other jobs to succeed.
 
 jobs:
   base-images:
@@ -13,7 +25,6 @@ jobs:
       fail-fast: false
       matrix:
         base_image: [
-          "ubuntu:20.04",
           "ubuntu:22.04",
           "ubuntu:24.04",
           "ubuntu:25.04",
@@ -28,7 +39,9 @@ jobs:
       - name: Setup target image name
         shell: bash
         run: |
-          echo "TARGET_IMAGE_NAME=ghcr.io/dnkpp/${{ matrix.base_image }}" >> $GITHUB_ENV
+          IMAGE="${{ matrix.base_image }}"
+          echo "TARGET_IMAGE_NAME=ghcr.io/dnkpp/${IMAGE}" >> $GITHUB_ENV
+          echo "ARTIFACT_NAME=${IMAGE/:/-}" >> $GITHUB_ENV
 
       - name: Checkout
         uses: actions/checkout@v7
@@ -44,6 +57,7 @@ jobs:
           platforms: ${{ env.PLATFORM_LIST }}
 
       - name: Login to GitHub Container Registry (GHCR)
+        if: github.ref == 'refs/heads/main'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -62,17 +76,54 @@ jobs:
           labels: |
             maintainer=${{ github.actor }}
 
-      - name: Build and push
+      # The compiler images are built on top of exactly this image, regardless of whether it gets published.
+      - name: Build
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./base/Dockerfile
-          push: true
-          outputs: type=image,name=target
+          outputs: type=oci,dest=base-image.tar
           tags: ${{ env.TARGET_IMAGE_NAME }}
           platforms: ${{ env.PLATFORM_LIST }}
           build-args: |
             BASE_IMAGE=${{ matrix.base_image }}
+
+      - name: Upload image
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: base-image.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Push by digest
+        id: push
+        if: github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./base/Dockerfile
+          outputs: type=image,name=${{ env.TARGET_IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
+          platforms: ${{ env.PLATFORM_LIST }}
+          build-args: |
+            BASE_IMAGE=${{ matrix.base_image }}
+
+      - name: Export digest
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          mkdir digests
+          echo "${TARGET_IMAGE_NAME} ${{ steps.push.outputs.digest }}" > "digests/${ARTIFACT_NAME}"
+
+      - name: Upload digest
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ env.ARTIFACT_NAME }}
+          path: digests/*
+          if-no-files-found: error
+          retention-days: 1
 
   clang-images:
     needs: base-images
@@ -80,29 +131,9 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          - compiler_version: "8"
-            base_image: "ubuntu:20.04"
-
-          - compiler_version: "9"
-            base_image: "ubuntu:20.04"
-
-          - compiler_version: "10"
-            base_image: "ubuntu:20.04"
-
-          - compiler_version: "11"
-            base_image: "ubuntu:20.04"
-
-          - compiler_version: "12"
-            base_image: "ubuntu:22.04"
-
-          - compiler_version: "13"
-            base_image: "ubuntu:22.04"
-
-          - compiler_version: "14"
-            base_image: "ubuntu:22.04"
-
           - compiler_version: "15"
             base_image: "ubuntu:22.04"
+            gcc_toolchain_version: "12"
 
           - compiler_version: "16"
             base_image: "ubuntu:24.04"
@@ -142,6 +173,9 @@ jobs:
         shell: bash
         run: |
           echo "TARGET_IMAGE_NAME=ghcr.io/dnkpp/clang:${{ matrix.config.compiler_version }}" >> $GITHUB_ENV
+          echo "ARTIFACT_NAME=clang-${{ matrix.config.compiler_version }}" >> $GITHUB_ENV
+          BASE_IMAGE="${{ matrix.config.base_image }}"
+          echo "BASE_ARTIFACT_NAME=${BASE_IMAGE/:/-}" >> $GITHUB_ENV
 
       - name: Checkout
         uses: actions/checkout@v7
@@ -157,6 +191,7 @@ jobs:
           platforms: ${{ env.PLATFORM_LIST }}
 
       - name: Login to GitHub Container Registry (GHCR)
+        if: github.ref == 'refs/heads/main'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -175,19 +210,66 @@ jobs:
           labels: |
             maintainer=${{ github.actor }}
 
-      - name: Build and push
+      - name: Download base image
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ env.BASE_ARTIFACT_NAME }}
+          path: base-image-archive
+
+      - name: Unpack base image
+        shell: bash
+        run: |
+          mkdir base-image
+          tar -xf base-image-archive/base-image.tar -C base-image
+          rm -r base-image-archive
+          echo "BASE_DIGEST=$(jq -er '.manifests[0].digest' base-image/index.json)" >> $GITHUB_ENV
+
+      - name: Build and test
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./clang/Dockerfile
-          push: true
-          outputs: type=image,name=target
-          tags: ${{ env.TARGET_IMAGE_NAME }}
+          target: smoke-test
+          outputs: type=cacheonly
           platforms: ${{ env.PLATFORM_LIST }}
+          build-contexts: |
+            ghcr.io/dnkpp/${{ matrix.config.base_image }}=oci-layout://${{ github.workspace }}/base-image@${{ env.BASE_DIGEST }}
           build-args: |
             BASE_IMAGE=ghcr.io/dnkpp/${{ matrix.config.base_image }}
             COMPILER_VERSION=${{ matrix.config.compiler_version }}
             GCC_TOOLCHAIN_VERSION=${{matrix.config.gcc_toolchain_version}}
+
+      - name: Push by digest
+        id: push
+        if: github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./clang/Dockerfile
+          outputs: type=image,name=${{ env.TARGET_IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
+          platforms: ${{ env.PLATFORM_LIST }}
+          build-contexts: |
+            ghcr.io/dnkpp/${{ matrix.config.base_image }}=oci-layout://${{ github.workspace }}/base-image@${{ env.BASE_DIGEST }}
+          build-args: |
+            BASE_IMAGE=ghcr.io/dnkpp/${{ matrix.config.base_image }}
+            COMPILER_VERSION=${{ matrix.config.compiler_version }}
+            GCC_TOOLCHAIN_VERSION=${{matrix.config.gcc_toolchain_version}}
+
+      - name: Export digest
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          mkdir digests
+          echo "${TARGET_IMAGE_NAME} ${{ steps.push.outputs.digest }}" > "digests/${ARTIFACT_NAME}"
+
+      - name: Upload digest
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ env.ARTIFACT_NAME }}
+          path: digests/*
+          if-no-files-found: error
+          retention-days: 1
 
   ################################
   #
@@ -199,18 +281,6 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          - compiler_version: "7"
-            base_image: "ubuntu:20.04"
-            other_packages: "libc++-dev libc++abi-dev"
-
-          - compiler_version: "8"
-            base_image: "ubuntu:20.04"
-            other_packages: "libc++-dev libc++abi-dev"
-
-          - compiler_version: "9"
-            base_image: "ubuntu:22.04"
-            other_packages: "libc++-dev libc++abi-dev"
-
           - compiler_version: "10"
             base_image: "ubuntu:22.04"
             other_packages: "libc++-dev libc++abi-dev"
@@ -245,6 +315,9 @@ jobs:
         shell: bash
         run: |
           echo "TARGET_IMAGE_NAME=ghcr.io/dnkpp/gcc:${{ matrix.config.compiler_version }}" >> $GITHUB_ENV
+          echo "ARTIFACT_NAME=gcc-${{ matrix.config.compiler_version }}" >> $GITHUB_ENV
+          BASE_IMAGE="${{ matrix.config.base_image }}"
+          echo "BASE_ARTIFACT_NAME=${BASE_IMAGE/:/-}" >> $GITHUB_ENV
 
       - name: Checkout
         uses: actions/checkout@v7
@@ -260,6 +333,7 @@ jobs:
           platforms: ${{ env.PLATFORM_LIST }}
 
       - name: Login to GitHub Container Registry (GHCR)
+        if: github.ref == 'refs/heads/main'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -278,16 +352,98 @@ jobs:
           labels: |
             maintainer=${{ github.actor }}
 
-      - name: Build and push
+      - name: Download base image
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ env.BASE_ARTIFACT_NAME }}
+          path: base-image-archive
+
+      - name: Unpack base image
+        shell: bash
+        run: |
+          mkdir base-image
+          tar -xf base-image-archive/base-image.tar -C base-image
+          rm -r base-image-archive
+          echo "BASE_DIGEST=$(jq -er '.manifests[0].digest' base-image/index.json)" >> $GITHUB_ENV
+
+      - name: Build and test
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./gcc/Dockerfile
-          push: true
-          outputs: type=image,name=target
-          tags: ${{ env.TARGET_IMAGE_NAME }}
+          target: smoke-test
+          outputs: type=cacheonly
           platforms: ${{ env.PLATFORM_LIST }}
+          build-contexts: |
+            ghcr.io/dnkpp/${{ matrix.config.base_image }}=oci-layout://${{ github.workspace }}/base-image@${{ env.BASE_DIGEST }}
           build-args: |
             BASE_IMAGE=ghcr.io/dnkpp/${{ matrix.config.base_image }}
             COMPILER_VERSION=${{ matrix.config.compiler_version }}
             PACKAGE_LIST=${{matrix.config.other_packages}}
+
+      - name: Push by digest
+        id: push
+        if: github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./gcc/Dockerfile
+          outputs: type=image,name=${{ env.TARGET_IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
+          platforms: ${{ env.PLATFORM_LIST }}
+          build-contexts: |
+            ghcr.io/dnkpp/${{ matrix.config.base_image }}=oci-layout://${{ github.workspace }}/base-image@${{ env.BASE_DIGEST }}
+          build-args: |
+            BASE_IMAGE=ghcr.io/dnkpp/${{ matrix.config.base_image }}
+            COMPILER_VERSION=${{ matrix.config.compiler_version }}
+            PACKAGE_LIST=${{matrix.config.other_packages}}
+
+      - name: Export digest
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          mkdir digests
+          echo "${TARGET_IMAGE_NAME} ${{ steps.push.outputs.digest }}" > "digests/${ARTIFACT_NAME}"
+
+      - name: Upload digest
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ env.ARTIFACT_NAME }}
+          path: digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  ################################
+  #
+  # Publish
+  #
+  publish:
+    needs: [base-images, clang-images, gcc-images]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download digests
+        uses: actions/download-artifact@v8
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+
+      - name: Move tags
+        shell: bash
+        run: |
+          for file in digests/*; do
+            read -r image digest < "${file}"
+            echo "${image} -> ${digest}"
+            docker buildx imagetools create --tag "${image}" "${image%:*}@${digest}"
+          done

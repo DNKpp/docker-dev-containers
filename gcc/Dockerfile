@@ -1,5 +1,5 @@
 ARG BASE_IMAGE
-FROM ${BASE_IMAGE}
+FROM ${BASE_IMAGE} AS image
 
 ARG BASE_IMAGE
 ARG COMPILER_VERSION
@@ -33,3 +33,11 @@ RUN apt-get install -y ${PACKAGE_LIST} \
 ENV CC=/usr/bin/gcc \
     CXX=/usr/bin/g++ \
     CMAKE_GENERATOR=Ninja
+
+# Built by the CI before anything gets published; never part of the published image.
+FROM image AS smoke-test
+ARG COMPILER_VERSION
+COPY tools/smoke-test.sh /tmp/
+RUN /tmp/smoke-test.sh "${COMPILER_VERSION}"
+
+FROM image
