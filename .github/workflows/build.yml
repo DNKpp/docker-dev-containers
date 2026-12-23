@@ -39,6 +39,7 @@ jobs:
         run: |
           IMAGE="${{ matrix.base_image }}"
           echo "TARGET_IMAGE_NAME=ghcr.io/dnkpp/${IMAGE}" >> $GITHUB_ENV
+          echo "TARGET_REPOSITORY=ghcr.io/dnkpp/${IMAGE%:*}" >> $GITHUB_ENV
           echo "ARTIFACT_NAME=${IMAGE/:/-}" >> $GITHUB_ENV
 
       - name: Checkout
@@ -95,6 +96,7 @@ jobs:
           compression-level: 0
           retention-days: 1
 
+      # Pushing by digest requires the name without a tag.
       - name: Push by digest
         id: push
         if: github.ref == 'refs/heads/main'
@@ -102,7 +104,7 @@ jobs:
         with:
           context: .
           file: ./base/Dockerfile
-          outputs: type=image,name=${{ env.TARGET_IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=${{ env.TARGET_REPOSITORY }},push-by-digest=true,name-canonical=true,push=true
           platforms: ${{ env.PLATFORM_LIST }}
           build-args: |
             BASE_IMAGE=${{ matrix.base_image }}
@@ -167,6 +169,7 @@ jobs:
         shell: bash
         run: |
           echo "TARGET_IMAGE_NAME=ghcr.io/dnkpp/clang:${{ matrix.config.compiler_version }}" >> $GITHUB_ENV
+          echo "TARGET_REPOSITORY=ghcr.io/dnkpp/clang" >> $GITHUB_ENV
           echo "ARTIFACT_NAME=clang-${{ matrix.config.compiler_version }}" >> $GITHUB_ENV
           BASE_IMAGE="${{ matrix.config.base_image }}"
           echo "BASE_ARTIFACT_NAME=${BASE_IMAGE/:/-}" >> $GITHUB_ENV
@@ -233,6 +236,7 @@ jobs:
             COMPILER_VERSION=${{ matrix.config.compiler_version }}
             GCC_TOOLCHAIN_VERSION=${{matrix.config.gcc_toolchain_version}}
 
+      # Pushing by digest requires the name without a tag.
       - name: Push by digest
         id: push
         if: github.ref == 'refs/heads/main'
@@ -240,7 +244,7 @@ jobs:
         with:
           context: .
           file: ./clang/Dockerfile
-          outputs: type=image,name=${{ env.TARGET_IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=${{ env.TARGET_REPOSITORY }},push-by-digest=true,name-canonical=true,push=true
           platforms: ${{ env.PLATFORM_LIST }}
           build-contexts: |
             ghcr.io/dnkpp/${{ matrix.config.base_image }}=oci-layout://${{ github.workspace }}/base-image@${{ env.BASE_DIGEST }}
@@ -309,6 +313,7 @@ jobs:
         shell: bash
         run: |
           echo "TARGET_IMAGE_NAME=ghcr.io/dnkpp/gcc:${{ matrix.config.compiler_version }}" >> $GITHUB_ENV
+          echo "TARGET_REPOSITORY=ghcr.io/dnkpp/gcc" >> $GITHUB_ENV
           echo "ARTIFACT_NAME=gcc-${{ matrix.config.compiler_version }}" >> $GITHUB_ENV
           BASE_IMAGE="${{ matrix.config.base_image }}"
           echo "BASE_ARTIFACT_NAME=${BASE_IMAGE/:/-}" >> $GITHUB_ENV
@@ -375,6 +380,7 @@ jobs:
             COMPILER_VERSION=${{ matrix.config.compiler_version }}
             PACKAGE_LIST=${{matrix.config.other_packages}}
 
+      # Pushing by digest requires the name without a tag.
       - name: Push by digest
         id: push
         if: github.ref == 'refs/heads/main'
@@ -382,7 +388,7 @@ jobs:
         with:
           context: .
           file: ./gcc/Dockerfile
-          outputs: type=image,name=${{ env.TARGET_IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=${{ env.TARGET_REPOSITORY }},push-by-digest=true,name-canonical=true,push=true
           platforms: ${{ env.PLATFORM_LIST }}
           build-contexts: |
             ghcr.io/dnkpp/${{ matrix.config.base_image }}=oci-layout://${{ github.workspace }}/base-image@${{ env.BASE_DIGEST }}
