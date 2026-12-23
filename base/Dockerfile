@@ -31,6 +31,10 @@ RUN set -eu; \
     TOOLCHAIN_PACKAGES=""; \
     if [ "${ID}" = "debian" ]; then \
         TOOLCHAIN_PACKAGES="build-essential"; \
+        # required for -m32
+        if [ "$(dpkg --print-architecture)" = "amd64" ]; then \
+            TOOLCHAIN_PACKAGES="${TOOLCHAIN_PACKAGES} gcc-multilib g++-multilib"; \
+        fi; \
     fi; \
     apt-get update -y; \
     apt-get upgrade -y; \
