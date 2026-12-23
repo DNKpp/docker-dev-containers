@@ -87,10 +87,13 @@ if [ "${IS_CLANG}" = true ]; then
     check "64-bit" "${CXX}" test.cpp -stdlib=libc++
 fi
 
-# 32-bit is only supported on x86_64, and not (yet) with libc++
+# 32-bit is only supported on x86_64
 if [ "$(uname -m)" = "x86_64" ]; then
     check "32-bit" "${CC}" test.c -m32
     check "32-bit" "${CXX}" test.cpp -m32
+    if [ "${IS_CLANG}" = true ]; then
+        check "32-bit" "${CXX}" test.cpp -m32 -stdlib=libc++
+    fi
 fi
 
 echo "smoke-test: all checks passed"

@@ -41,6 +41,11 @@ RUN set -eu; \
     printf '#!/bin/sh\nexec /usr/bin/clang++-%s %s "$@"\n' "${COMPILER_VERSION}" "${TOOLCHAIN_FLAG}" > /usr/local/bin/clang++; \
     chmod +x /usr/local/bin/clang /usr/local/bin/clang++
 
+RUN --mount=type=bind,source=tools/install-libcxx-32bit.sh,target=/tmp/install-libcxx-32bit.sh \
+    if [ "$TARGETPLATFORM" = "linux/amd64" ]; then \
+        bash /tmp/install-libcxx-32bit.sh "${COMPILER_VERSION}"; \
+    fi
+
 RUN apt-get clean -y
 
 ENV CC=/usr/local/bin/clang \
