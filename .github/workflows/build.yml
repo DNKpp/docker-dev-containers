@@ -27,8 +27,6 @@ jobs:
         base_image: [
           "ubuntu:22.04",
           "ubuntu:24.04",
-          "ubuntu:25.04",
-          "ubuntu:25.10",
           "ubuntu:26.04",
           "debian:bullseye-slim",
           "debian:bookworm-slim",
@@ -148,11 +146,11 @@ jobs:
             gcc_toolchain_version: "13"
 
           - compiler_version: "19"
-            base_image: "ubuntu:25.04"
+            base_image: "ubuntu:26.04"
             gcc_toolchain_version: "14"
 
           - compiler_version: "20"
-            base_image: "ubuntu:25.04"
+            base_image: "ubuntu:26.04"
             gcc_toolchain_version: "15"
 
           - compiler_version: "21"
