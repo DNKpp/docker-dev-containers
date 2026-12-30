@@ -42,6 +42,7 @@ RUN set -eu; \
         ${TOOLCHAIN_PACKAGES} \
         bzip2 \
         ca-certificates \
+        ccache \
         curl \
         dirmngr \
         gdb \
@@ -76,6 +77,18 @@ RUN mkdir -p /tmp/pip/.cache \
 # see: https://stackoverflow.com/a/76469774/4691843
 ENV PIP_CACHE_DIR=/tmp/pip/.cache \
     PIP_BREAK_SYSTEM_PACKAGES=1
+
+# ccache is just prepared, but not enabled; that's up to the users of the image (e.g. via CMAKE_CXX_COMPILER_LAUNCHER).
+# The cache directory must be writable for arbitrary users, as ci scripts often don't run as root.
+# The compiler is identified by its version output, because clang is just a wrapper script, whose content and mtime
+# say nothing about the actual compiler.
+RUN mkdir -p /var/cache/ccache \
+    && chmod a+rwx /var/cache/ccache \
+    && printf '%s\n' \
+        'cache_dir = /var/cache/ccache' \
+        'compiler_check = %compiler% --version' \
+        'umask = 000' \
+        > /etc/ccache.conf
 
 # we need a fixed CMake version
 COPY tools/install-cmake.sh ./
